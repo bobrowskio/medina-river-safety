@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medina River at Bandera — Gauge Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#121b2e; --panel2:#0f1728; --line:#22304a;
+    --ink:#e8eef7; --muted:#93a4bd; --faint:#61728c;
+    --accent:#4fc3f7; --accent2:#38e0b0;
+    --action:#f2c94c; --minor:#f2994a; --moderate:#eb5757; --major:#b23bd6;
+    --ok:#38e0b0;
+    --shadow:0 1px 0 rgba(255,255,255,.03), 0 8px 24px rgba(0,0,0,.35);
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 70% -10%,#16233c 0%,var(--bg) 55%);
+    color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased;line-height:1.45}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:none;margin:0 auto;padding:22px clamp(20px,2vw,56px) 60px}
+
+  header.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:6px}
+  .title h1{margin:0;font-size:23px;letter-spacing:.2px}
+  .title p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  .status{display:flex;align-items:center;gap:14px;font-size:12.5px;color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);display:inline-block;margin-right:6px;vertical-align:middle}
+  .dot.live{background:var(--ok);box-shadow:0 0 0 0 rgba(56,224,176,.6);animation:pulse 2s infinite}
+  .dot.err{background:var(--moderate)}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(56,224,176,.55)}70%{box-shadow:0 0 0 7px rgba(56,224,176,0)}100%{box-shadow:0 0 0 0 rgba(56,224,176,0)}}
+  .toggle{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
+  .switch{width:34px;height:19px;border-radius:20px;background:#33425f;position:relative;transition:.2s}
+  .switch::after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:2px;left:2px;transition:.2s}
+  .switch.on{background:var(--ok)}
+  .switch.on::after{left:17px}
+  .btn{background:#1b283f;border:1px solid var(--line);color:var(--ink);padding:6px 11px;border-radius:8px;font-size:12.5px;cursor:pointer}
+  .btn:hover{border-color:#33507a}
+
+  .banner{margin:12px 0 0;padding:10px 14px;border-radius:10px;font-size:13px;display:none}
+  .banner.warn{display:block;background:rgba(235,87,87,.12);border:1px solid rgba(235,87,87,.4);color:#ffd7d7}
+  .banner.info{display:block;background:rgba(79,195,247,.10);border:1px solid rgba(79,195,247,.35);color:#cdebff}
+
+  /* river schematic */
+  .river{display:flex;align-items:stretch;gap:0;margin:18px 0 4px;overflow-x:auto;padding-bottom:6px}
+  .node{flex:1 1 0;min-width:150px;position:relative;padding:12px 12px;border-radius:12px;background:linear-gradient(180deg,var(--panel),var(--panel2));
+    border:1px solid var(--line);cursor:pointer;transition:.15s}
+  .node:hover{border-color:#33507a;transform:translateY(-2px)}
+  .node.center{border-color:#3a5fa8;box-shadow:0 0 0 1px #3a5fa8, var(--shadow)}
+  .node .role{font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--faint)}
+  .node .lid{font-weight:700;font-size:14px;margin-top:2px}
+  .node .nm{font-size:11px;color:var(--muted);margin-top:3px;height:30px;overflow:hidden}
+  .node .val{margin-top:8px;font-size:19px;font-weight:700}
+  .node .val small{font-size:11px;color:var(--muted);font-weight:500}
+  .node .cat{display:inline-block;margin-top:6px;font-size:10.5px;padding:2px 7px;border-radius:20px;background:#20304b;color:var(--muted)}
+  .arrow{align-self:center;color:var(--faint);font-size:18px;padding:0 4px;flex:0 0 auto}
+  .flowdir{font-size:11px;color:var(--faint);text-align:right;margin-top:2px}
+
+  /* Fluid layout: station cards auto-fit across the full width (5 across on an ultrawide,
+     collapsing to 3 / 2 / 1 as the window narrows). Combined chart always spans full width. */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-top:20px;align-items:stretch}
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+    border-radius:14px;padding:16px 16px 8px;box-shadow:var(--shadow);display:flex;flex-direction:column}
+  .card.feat{border-color:#3a5fa8;box-shadow:0 0 0 1px #3a5fa8, var(--shadow)}
+  .card.wide{grid-column:1 / -1}
+  .card .chartbox{flex:1 1 auto}
+  /* Cap columns so we never stretch the 5 stations absurdly wide on huge displays */
+  @media(min-width:2100px){.grid{grid-template-columns:repeat(5,1fr)}.card.wide{grid-column:1 / -1}}
+  .card h3{margin:0;font-size:14.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .card .sub{color:var(--muted);font-size:12px;margin:3px 0 0}
+  .badge{font-size:10.5px;letter-spacing:.4px;text-transform:uppercase;padding:2px 8px;border-radius:20px}
+  .badge.up{background:rgba(79,195,247,.14);color:#bfe6ff}
+  .badge.center{background:rgba(56,224,176,.16);color:#b6f4e2}
+  .badge.down{background:rgba(242,153,74,.16);color:#ffd9b8}
+
+  .stats{display:flex;gap:22px;flex-wrap:wrap;margin:12px 0 6px}
+  .stat .k{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px}
+  .stat .v{font-size:24px;font-weight:700;margin-top:2px}
+  .stat .v small{font-size:12px;color:var(--muted);font-weight:500}
+  .stat .v .cat{font-size:11px;padding:2px 8px;border-radius:20px;vertical-align:middle;margin-left:6px}
+  .chartbox{position:relative;min-height:190px;margin-top:4px}
+  .card.wide .chartbox{min-height:300px}
+  .legendline{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin:8px 2px 4px}
+  .legendline i{display:inline-block;width:12px;height:0;border-top:2px solid;margin-right:5px;vertical-align:middle}
+  .updated{font-size:11px;color:var(--faint);margin-top:2px}
+  footer{margin-top:28px;color:var(--faint);font-size:12px;text-align:center;line-height:1.7}
+  .cat-none{background:#20304b;color:var(--muted)}
+  .cat-action{background:rgba(242,201,76,.18);color:#ffe9a8}
+  .cat-minor{background:rgba(242,153,74,.2);color:#ffd0a3}
+  .cat-moderate{background:rgba(235,87,87,.2);color:#ffb3b3}
+  .cat-major{background:rgba(178,59,214,.22);color:#e9b6ff}
+
+  /* staleness indicators */
+  .stale{display:inline-block;font-size:10px;padding:1px 7px;border-radius:20px;font-weight:600;letter-spacing:.3px}
+  .stale.warn{background:rgba(242,201,76,.16);color:#ffe08a;border:1px solid rgba(242,201,76,.4)}
+  .stale.bad{background:rgba(235,87,87,.16);color:#ffb3b3;border:1px solid rgba(235,87,87,.45)}
+  .node .stalepin{position:absolute;top:9px;right:10px;width:9px;height:9px;border-radius:50%}
+  .node .stalepin.warn{background:var(--action);box-shadow:0 0 0 3px rgba(242,201,76,.18)}
+  .node .stalepin.bad{background:var(--moderate);box-shadow:0 0 0 3px rgba(235,87,87,.18)}
+
+  /* flood wave tracker */
+  .wave-wrap{display:grid;grid-template-columns:1.55fr .95fr;gap:20px;margin-top:6px}
+  @media(max-width:1100px){.wave-wrap{grid-template-columns:1fr}}
+  .heatbox{position:relative;width:100%}
+  .heatbox canvas{width:100%;display:block}
+  .wave-verdict{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:11px;font-size:14px;font-weight:600;margin-bottom:12px}
+  .wave-verdict.yes{background:rgba(178,59,214,.14);border:1px solid rgba(178,59,214,.5);color:#eecbff}
+  .wave-verdict.watch{background:rgba(242,153,74,.13);border:1px solid rgba(242,153,74,.45);color:#ffd7b0}
+  .wave-verdict.no{background:rgba(56,224,176,.10);border:1px solid rgba(56,224,176,.35);color:#bff0e0}
+  .wave-verdict .big{font-size:20px}
+  .wave-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+  .wave-tbl th{text-align:left;color:var(--faint);font-weight:600;text-transform:uppercase;font-size:10px;letter-spacing:.4px;padding:5px 8px;border-bottom:1px solid var(--line)}
+  .wave-tbl td{padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.045)}
+  .wave-tbl td .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:middle}
+  .wave-tbl tr.ctr td{background:rgba(58,95,168,.14)}
+  .wave-meta{font-size:11px;color:var(--faint);margin-top:10px;line-height:1.6}
+  .cbar{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);margin-top:8px}
+  .cbar .grad{height:10px;flex:0 0 160px;border-radius:6px;background:linear-gradient(90deg,#0b3d91,#1f78b4,#2aa198,#f2c94c,#f2994a,#eb5757)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="title">
+      <h1>Medina River — Bandera Corridor</h1>
+      <p>Live NWS river gauges, upstream → downstream · source: NOAA National Water Prediction Service</p>
+    </div>
+    <div class="status">
+      <span id="live-ind"><span class="dot" id="live-dot"></span><span id="live-txt">connecting…</span></span>
+      <label class="toggle"><span class="switch on" id="auto-sw"></span> Auto-refresh</label>
+      <button class="btn" id="refresh-btn">↻ Refresh</button>
+    </div>
+  </header>
+  <div class="flowdir">▼ flow direction: north-west (hills) → south-east (Medina Lake)</div>
+
+  <div id="banner" class="banner"></div>
+
+  <!-- River schematic -->
+  <div class="river" id="river"></div>
+
+  <!-- cards -->
+  <div class="grid" id="grid"></div>
+
+  <footer>
+    Data: <a href="https://water.noaa.gov/about/api" target="_blank" rel="noopener">NOAA NWPS API</a> ·
+    Gauge page: <a href="https://water.noaa.gov/gauges/bdat2" target="_blank" rel="noopener">Medina River at Bandera (BDAT2)</a>.
+    Stage measured in feet on each gauge's local datum (Medina Lake reports lake-surface elevation, a different scale).
+    Streamflow in kcfs (1,000 ft³/s). Flood thresholds shown where NWS defines them.
+    <div id="foot-time" style="margin-top:6px"></div>
+  </footer>
+</div>
+
+<script>
+const API = "https://api.water.noaa.gov/nwps/v1";
+const WINDOW_HRS = 24;
+const REFRESH_MS = 5*60*1000;
+
+// Station chain: upstream -> downstream. Seed values are last-known snapshot (fallback if live fetch is blocked).
+// reach = NWM reach id (for /reaches/{id}/streamflow forecast); lat/lon used to compute downstream distance.
+const STATIONS = [
+  {lid:"WPMT2", name:"West Prong Medina River at Carpenter Creek Rd", role:"Upstream +2", cls:"up",
+   usgs:"08178871", reach:"10833592", lat:29.78, lon:-99.379167, thr:null, seed:{stage:2.86, flow:null, cat:"none", t:"2026-07-16T15:25:00Z"}},
+  {lid:"MERT2", name:"Medina River at Patterson Rd, Medina", role:"Upstream +1", cls:"up",
+   usgs:"0817887350", reach:"10834470", lat:29.793889, lon:-99.248611, thr:null, seed:{stage:8.75, flow:3.74, cat:"none", t:"2026-07-16T15:25:00Z"}},
+  {lid:"BDAT2", name:"Medina River at Bandera", role:"Your station", cls:"center",
+   usgs:"08178880", reach:"10833740", lat:29.723611, lon:-99.069722, thr:{action:10, minor:13, moderate:14, major:24}, seed:{stage:7.82, flow:null, cat:"none", t:"2026-07-16T15:45:00Z"}},
+  {lid:"MEPT2", name:"Medina River above English Crossing nr Pipe Creek", role:"Downstream −1", cls:"down",
+   usgs:"08178980", reach:"10834916", lat:29.694444, lon:-98.979444, thr:null, seed:{stage:9.71, flow:2.15, cat:"none", t:"2026-07-16T15:00:00Z"}},
+  {lid:"MDLT2", name:"Medina River at Medina Lake", role:"Downstream −2", cls:"down",
+   usgs:"08179500", reach:"10835508", lat:29.54, lon:-98.933611, thr:{action:1064, minor:1064.2, moderate:1065, major:1069}, seed:{stage:1011.35, flow:11.3, cat:"none", t:"2026-07-16T15:00:00Z"}},
+];
+const SERIES_COLORS = ["#7c9cf0","#4fc3f7","#38e0b0","#f2994a","#eb5757"];
+const STALE_MIN = 10; // flag a gauge if its latest reading is older than this many minutes
+
+// cumulative downstream distance (approx straight-line miles) from the most-upstream gauge
+function haversineMi(a,b){const R=3958.8,tr=Math.PI/180;
+  const dLat=(b.lat-a.lat)*tr, dLon=(b.lon-a.lon)*tr, la1=a.lat*tr, la2=b.lat*tr;
+  const h=Math.sin(dLat/2)**2+Math.cos(la1)*Math.cos(la2)*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.min(1,Math.sqrt(h)));}
+(function(){let cum=0; STATIONS.forEach((s,i)=>{ if(i>0) cum+=haversineMi(STATIONS[i-1],s); s.distMi=cum; });})();
+
+const state = {}; // lid -> {obs:[{t,stage,flow}], fcst:[...], current:{}, ok:bool}
+let charts = {};
+let autoOn = true, timer=null;
+
+const $ = s=>document.querySelector(s);
+const fmtT = iso => { const d=new Date(iso); return d.toLocaleString([], {month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}); };
+const fmtHM = iso => new Date(iso).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+
+function catFor(st, stage){
+  if(!st.thr || stage==null) return "none";
+  const t=st.thr;
+  if(t.major>0 && stage>=t.major) return "major";
+  if(t.moderate>0 && stage>=t.moderate) return "moderate";
+  if(t.minor>0 && stage>=t.minor) return "minor";
+  if(t.action>0 && stage>=t.action) return "action";
+  return "none";
+}
+const CAT_LABEL={none:"No flooding",action:"Action",minor:"Minor",moderate:"Moderate",major:"Major"};
+
+async function fetchStation(st){
+  const ctrl = new AbortController();
+  const to = setTimeout(()=>ctrl.abort(), 12000);
+  let r;
+  try{ r = await fetch(`${API}/gauges/${st.lid}/stageflow`, {headers:{accept:"application/json"}, signal:ctrl.signal}); }
+  finally{ clearTimeout(to); }
+  if(!r.ok) throw new Error(st.lid+" HTTP "+r.status);
+  const j = await r.json();
+  const cutoff = Date.now() - WINDOW_HRS*3600*1000;
+  const pick = (block)=>{
+    if(!block || !Array.isArray(block.data)) return [];
+    return block.data
+      .filter(d=> new Date(d.validTime).getTime() >= cutoff)
+      .map(d=>({t:d.validTime, stage:num(d.primary), flow:num(d.secondary)}));
+  };
+  const obs = pick(j.observed);
+  const fcst = pick(j.forecast).filter(d=> new Date(d.t).getTime() >= Date.now()-3600*1000); // forecast: now onward
+  // full forecast (may extend beyond 24h) for crest detection
+  const fcstFull = (j.forecast && Array.isArray(j.forecast.data))
+    ? j.forecast.data.map(d=>({t:d.validTime, stage:num(d.primary), flow:num(d.secondary)})) : [];
+  const last = obs.length? obs[obs.length-1] : null;
+  return {obs, fcst, fcstFull, current:last, units:{
+    stage:(j.observed&&j.observed.primaryUnits)||"ft", flow:(j.observed&&j.observed.secondaryUnits)||"kcfs"}, ok:true};
+}
+function num(v){ return (v==null||v==-9999||v==="")?null:+v; }
+
+function seedState(st){
+  state[st.lid] = {obs:[], fcst:[], fcstFull:[], current:{t:st.seed.t, stage:st.seed.stage, flow:st.seed.flow}, ok:false, seeded:true,
+    units:{stage:"ft",flow:"kcfs"}};
+}
+
+/* ---------- rendering ---------- */
+function buildRiver(){
+  const el=$("#river"); el.innerHTML="";
+  STATIONS.forEach((st,i)=>{
+    const node=document.createElement("div");
+    node.className="node"+(st.cls==="center"?" center":"");
+    node.id="node-"+st.lid;
+    node.onclick=()=>document.getElementById("card-"+st.lid).scrollIntoView({behavior:"smooth",block:"center"});
+    node.innerHTML=`<div class="role">${st.role}</div><div class="lid">${st.lid}</div>
+      <span class="stalepin" id="rs-${st.lid}" style="display:none"></span>
+      <div class="nm">${st.name}</div>
+      <div class="val" id="rv-${st.lid}">–<small> ft</small></div>
+      <div class="cat" id="rc-${st.lid}">—</div>`;
+    el.appendChild(node);
+    if(i<STATIONS.length-1){const a=document.createElement("div");a.className="arrow";a.textContent="➜";el.appendChild(a);}
+  });
+}
+
+function buildCards(){
+  const g=$("#grid"); g.innerHTML="";
+  STATIONS.forEach(st=>{
+    const feat = st.cls==="center";
+    const card=document.createElement("div");
+    card.className="card"+(feat?" feat":"");
+    card.id="card-"+st.lid;
+    const badgeCls = st.cls;
+    card.innerHTML=`
+      <h3>${st.lid} · ${st.name}
+        <span class="badge ${badgeCls}">${st.role}</span></h3>
+      <div class="sub">USGS ${st.usgs} · <a href="https://water.noaa.gov/gauges/${st.lid.toLowerCase()}" target="_blank" rel="noopener">NWS gauge ↗</a></div>
+      <div class="stats" id="stats-${st.lid}"></div>
+      <div class="chartbox"><canvas id="ch-${st.lid}"></canvas></div>
+      <div class="legendline" id="lg-${st.lid}"></div>
+      <div class="updated" id="up-${st.lid}"></div>`;
+    g.appendChild(card);
+  });
+  // Flood Wave Tracker (NWM forecast)
+  const wide=document.createElement("div");
+  wide.className="card wide";
+  wide.innerHTML=`<h3>🌊 Flood Wave Tracker <span class="badge center" id="wave-src">NWM forecast</span></h3>
+    <div class="sub">Space–time view of forecast streamflow. A wave moving downstream appears as a bright band sloping down-and-right — later arrival at each gauge downstream. Crest path marked with dots.</div>
+    <div class="wave-wrap">
+      <div>
+        <div class="heatbox"><canvas id="ch-wave"></canvas></div>
+        <div class="cbar"><span>low</span><span class="grad"></span><span>high</span><span style="margin-left:6px">· each row scaled to its own flow range</span></div>
+      </div>
+      <div id="wave-panel">
+        <div class="wave-verdict watch" id="wave-verdict">Loading forecast…</div>
+        <table class="wave-tbl" id="wave-table"></table>
+        <div class="wave-meta" id="wave-meta"></div>
+      </div>
+    </div>`;
+  g.appendChild(wide);
+}
+
+const gridColor="rgba(255,255,255,.06)", tickColor="#7f90a8";
+function baseScales(unit){
+  return {
+    x:{type:"category", grid:{color:gridColor}, ticks:{color:tickColor, maxTicksLimit:6, font:{size:10}}},
+    y:{grid:{color:gridColor}, ticks:{color:tickColor, font:{size:10}}, title:{display:true,text:unit,color:tickColor,font:{size:10}}}
+  };
+}
+function thrLines(st){
+  if(!st.thr) return [];
+  const map=[["action","--action","Action"],["minor","--minor","Minor"],["moderate","--moderate","Moderate"],["major","--major","Major"]];
+  const css=getComputedStyle(document.documentElement);
+  return map.filter(m=>st.thr[m[0]]>0).map(m=>({
+    label:m[2], val:st.thr[m[0]], color:css.getPropertyValue(m[1]).trim()
+  }));
+}
+
+function drawStationChart(st){
+  const s=state[st.lid];
+  const labels=s.obs.map(d=>fmtHM(d.t));
+  const stageData=s.obs.map(d=>d.stage);
+  const ctx=document.getElementById("ch-"+st.lid);
+  if(charts[st.lid]) charts[st.lid].destroy();
+
+  const ds=[{label:"Stage (ft)", data:stageData, borderColor:"#4fc3f7", backgroundColor:"rgba(79,195,247,.12)",
+    borderWidth:2, fill:true, tension:.28, pointRadius:0, spanGaps:true, yAxisID:"y"}];
+
+  // forecast overlay (stage) for center/featured
+  if(st.cls==="center" && s.fcst && s.fcst.length){
+    const flabels=s.fcst.map(d=>fmtHM(d.t));
+    // extend labels with forecast times
+    flabels.forEach(l=>labels.push(l));
+    const pad=new Array(stageData.length).fill(null);
+    ds[0].data = stageData.concat(new Array(s.fcst.length).fill(null));
+    ds.push({label:"NWS forecast (ft)", data:pad.concat(s.fcst.map(d=>d.stage)),
+      borderColor:"#38e0b0", borderDash:[5,4], borderWidth:2, fill:false, tension:.28, pointRadius:0, spanGaps:true, yAxisID:"y"});
+  }
+
+  const thr=thrLines(st);
+  const annoPlugin={
+    id:"thr-"+st.lid,
+    afterDraw(chart){
+      const {ctx,chartArea:{left,right},scales:{y}}=chart;
+      thr.forEach(t=>{
+        if(t.val<y.min||t.val>y.max) return;
+        const yy=y.getPixelForValue(t.val);
+        ctx.save();ctx.strokeStyle=t.color;ctx.globalAlpha=.85;ctx.lineWidth=1;ctx.setLineDash([4,4]);
+        ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();
+        ctx.setLineDash([]);ctx.globalAlpha=1;ctx.fillStyle=t.color;ctx.font="10px sans-serif";
+        ctx.fillText(t.label+" "+t.val+"′", left+4, yy-3);ctx.restore();
+      });
+    }
+  };
+
+  charts[st.lid]=new Chart(ctx,{type:"line",data:{labels,datasets:ds},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{mode:"index",intersect:false},
+      plugins:{legend:{display:false},tooltip:{callbacks:{title:i=>labels[i[0].dataIndex]}}},
+      scales:baseScales("ft")}, plugins:[annoPlugin]});
+
+  // legend line
+  let lg=`<span><i style="border-color:#4fc3f7"></i>Stage</span>`;
+  if(st.cls==="center" && s.fcst && s.fcst.length) lg+=`<span><i style="border-color:#38e0b0;border-top-style:dashed"></i>Forecast</span>`;
+  thr.forEach(t=>lg+=`<span><i style="border-color:${t.color};border-top-style:dashed"></i>${t.label}</span>`);
+  if(st.seed && !s.obs.length) lg+=`<span style="color:#eb8">· snapshot only (live series unavailable)</span>`;
+  document.getElementById("lg-"+st.lid).innerHTML=lg;
+}
+
+/* ================= Flood Wave Tracker (NWM reach forecast) ================= */
+const reachState={}; // lid -> {series:[{t(ms),flow}], ok}
+
+async function fetchReach(st){
+  const ctrl=new AbortController(); const to=setTimeout(()=>ctrl.abort(),12000);
+  let r; try{ r=await fetch(`${API}/reaches/${st.reach}/streamflow`,{headers:{accept:"application/json"},signal:ctrl.signal}); }
+  finally{ clearTimeout(to); }
+  if(!r.ok) throw new Error(st.lid+" reach HTTP "+r.status);
+  const j=await r.json();
+  const aa=j.analysisAssimilation&&j.analysisAssimilation.series&&j.analysisAssimilation.series.data||[];
+  const sr=j.shortRange&&j.shortRange.series&&j.shortRange.series.data||[];
+  const mr=j.mediumRange&&j.mediumRange.mean&&j.mediumRange.mean.data||[];
+  // Merge into one continuous series: medium (coarse/long) < short (near-term) < analysis (past actual).
+  const map=new Map();
+  const add=arr=>arr.forEach(d=>{const v=num(d.flow); if(v!=null) map.set(d.validTime, v);});
+  add(mr); add(sr); add(aa);
+  const series=[...map.entries()].map(([iso,flow])=>({t:new Date(iso).getTime(), flow}))
+    .sort((a,b)=>a.t-b.t);
+  return {series, ok:true, hasFcst:(sr.length+mr.length)>0};
+}
+
+function interp(series,t){ // linear interpolate flow at time t (ms); null if outside range
+  if(!series.length) return null;
+  if(t<=series[0].t) return t<series[0].t-2*3600e3?null:series[0].flow;
+  if(t>=series[series.length-1].t) return null;
+  let lo=0,hi=series.length-1;
+  while(hi-lo>1){const m=(lo+hi)>>1; if(series[m].t<=t) lo=m; else hi=m;}
+  const a=series[lo],b=series[hi]; const f=(t-a.t)/(b.t-a.t);
+  return a.flow+(b.flow-a.flow)*f;
+}
+function waveColor(u){ // u in 0..1 -> hex; deep blue -> teal -> yellow -> red
+  const stops=[[11,61,145],[31,120,180],[42,161,152],[242,201,76],[242,153,74],[235,87,87]];
+  if(u<=0) return `rgb(${stops[0].join(',')})`; if(u>=1) return `rgb(${stops[5].join(',')})`;
+  const x=u*(stops.length-1), i=Math.floor(x), f=x-i, a=stops[i], b=stops[i+1];
+  return `rgb(${Math.round(a[0]+(b[0]-a[0])*f)},${Math.round(a[1]+(b[1]-a[1])*f)},${Math.round(a[2]+(b[2]-a[2])*f)})`;
+}
+
+function drawWave(){
+  const canvas=document.getElementById("ch-wave");
+  const rows=STATIONS.map(st=>({st, series:(reachState[st.lid]&&reachState[st.lid].series)||[]}));
+  const haveAny=rows.some(r=>r.series.length);
+  const verdictEl=$("#wave-verdict"), tableEl=$("#wave-table"), metaEl=$("#wave-meta");
+  if(!haveAny){
+    verdictEl.className="wave-verdict watch"; verdictEl.textContent="NWM reach forecast unavailable in this view — open in a browser to load it.";
+    tableEl.innerHTML=""; metaEl.textContent=""; return;
+  }
+  const tNow=Date.now();
+  // window: from 12h before now to 8h past the latest crest (bounded)
+  const glMin=tNow-14*3600e3, glMax=tNow+72*3600e3;
+  const peaks=rows.map(r=>{
+    let best=null; r.series.forEach(p=>{ if(p.t>=glMin&&p.t<=glMax&&(best==null||p.flow>best.flow)) best=p; });
+    return best; // {t,flow} or null
+  });
+  const peakTs=peaks.filter(Boolean).map(p=>p.t);
+  let tMax = peakTs.length? Math.min(glMax, Math.max(...peakTs)+8*3600e3) : tNow+42*3600e3;
+  let tMin = tNow-12*3600e3;
+  if(peakTs.length){ tMin=Math.min(tMin, Math.min(...peakTs)-4*3600e3); }
+  tMax=Math.max(tMax, tNow+6*3600e3);
+  const span=tMax-tMin;
+
+  // layout
+  const dpr=Math.min(2, window.devicePixelRatio||1);
+  const cssW=canvas.parentElement.clientWidth||760;
+  const padL=118, padR=14, padT=10, padB=26, rowH=48, gap=8;
+  const plotW=cssW-padL-padR;
+  const cssH=padT+padB+rows.length*rowH+(rows.length-1)*gap;
+  canvas.style.height=cssH+"px"; canvas.width=cssW*dpr; canvas.height=cssH*dpr;
+  const ctx=canvas.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,cssW,cssH);
+  const xOf=t=>padL+plotW*(t-tMin)/span;
+  const rowY=i=>padT+i*(rowH+gap);
+
+  // per-row heat strips
+  const step=2;
+  rows.forEach((r,i)=>{
+    const y=rowY(i);
+    let mn=Infinity,mx=-Infinity;
+    r.series.forEach(p=>{ if(p.t>=tMin&&p.t<=tMax){ if(p.flow<mn)mn=p.flow; if(p.flow>mx)mx=p.flow; }});
+    if(!isFinite(mn)){ ctx.fillStyle="#0e1626"; ctx.fillRect(padL,y,plotW,rowH); return; }
+    const rng=(mx-mn)||1;
+    for(let x=0;x<plotW;x+=step){
+      const t=tMin+span*(x/plotW);
+      const v=interp(r.series,t);
+      if(v==null){ ctx.fillStyle="#0e1626"; }
+      else ctx.fillStyle=waveColor((v-mn)/rng);
+      ctx.fillRect(padL+x,y,step+1,rowH);
+    }
+    // row label
+    ctx.fillStyle="#c7d3e6"; ctx.font="600 12px sans-serif"; ctx.textBaseline="middle";
+    ctx.fillText(r.st.lid, 8, y+rowH/2-7);
+    ctx.fillStyle="#7f90a8"; ctx.font="10px sans-serif";
+    ctx.fillText(r.st.role.replace("Downstream","Dn").replace("Upstream","Up")+" · "+r.st.distMi.toFixed(0)+" mi", 8, y+rowH/2+8);
+    // row separator baseline
+    ctx.strokeStyle="rgba(0,0,0,.35)"; ctx.lineWidth=1; ctx.strokeRect(padL+.5,y+.5,plotW-1,rowH-1);
+  });
+
+  // NOW line
+  if(tNow>=tMin&&tNow<=tMax){
+    const xn=xOf(tNow); ctx.strokeStyle="rgba(255,255,255,.85)"; ctx.lineWidth=1.5; ctx.setLineDash([4,3]);
+    ctx.beginPath(); ctx.moveTo(xn,padT); ctx.lineTo(xn,padT+rows.length*(rowH+gap)-gap); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle="rgba(255,255,255,.9)"; ctx.font="600 10px sans-serif"; ctx.textBaseline="alphabetic";
+    ctx.fillText("NOW", xn+3, padT+9);
+  }
+  // crest path (the wave): connect each row's peak
+  ctx.strokeStyle="rgba(255,255,255,.92)"; ctx.lineWidth=2; ctx.beginPath(); let started=false;
+  peaks.forEach((p,i)=>{ if(!p||p.t<tMin||p.t>tMax) return; const x=xOf(p.t), y=rowY(i)+rowH/2;
+    if(!started){ctx.moveTo(x,y);started=true;} else ctx.lineTo(x,y); });
+  ctx.stroke();
+  peaks.forEach((p,i)=>{ if(!p||p.t<tMin||p.t>tMax) return; const x=xOf(p.t), y=rowY(i)+rowH/2;
+    ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(x,y,4.5,0,7); ctx.fill();
+    ctx.fillStyle="#0b1220"; ctx.beginPath(); ctx.arc(x,y,2,0,7); ctx.fill(); });
+
+  // time axis
+  ctx.fillStyle="#7f90a8"; ctx.font="10px sans-serif"; ctx.textBaseline="top";
+  const yb=padT+rows.length*(rowH+gap)-gap+5;
+  const stepH=span/(6*3600e3)>10?12:6;
+  for(let h=0;h<=48;h+=stepH){ const t=tMin+h*3600e3; if(t>tMax) break; const x=xOf(t);
+    if(x<padL-1) continue;
+    ctx.strokeStyle="rgba(255,255,255,.08)"; ctx.beginPath(); ctx.moveTo(x,padT); ctx.lineTo(x,yb); ctx.stroke();
+    const d=new Date(t); ctx.fillStyle="#7f90a8";
+    ctx.fillText(d.toLocaleTimeString([], {hour:"numeric"}).replace(" ",""), x-8, yb+2);
+  }
+
+  /* ---- verdict + table ---- */
+  const dsOrder=rows.map((r,i)=>({r,i,peak:peaks[i]})).filter(o=>o.peak);
+  // event significance: peak vs pre-event baseline (min over past 12h) per station
+  const enriched=dsOrder.map(o=>{
+    const base=(o.r.series.filter(p=>p.t>=tNow-12*3600e3&&p.t<=tNow).map(p=>p.flow).sort((a,b)=>a-b)[0]) ?? o.peak.flow;
+    return {...o, base, ratio:o.peak.flow/(base||1)};
+  });
+  const rising=enriched.filter(e=>e.ratio>=1.3);
+  // ordering: are peaks non-decreasing downstream?
+  let ordered=0, steps=0; let prev=null;
+  enriched.forEach(e=>{ if(prev!=null){ steps++; if(e.peak.t>=prev-45*60e3) ordered++; } prev=e.peak.t; });
+  const first=enriched[0], last=enriched[enriched.length-1];
+  const travelH = (first&&last&&last.peak.t>first.peak.t)?(last.peak.t-first.peak.t)/3600e3:null;
+  const distMi = (first&&last)?(last.r.st.distMi-first.r.st.distMi):null;
+  const speed = (travelH&&distMi)? distMi/travelH : null;
+
+  const isWave = rising.length>=2 && steps>0 && ordered>=Math.ceil(steps*0.75) && travelH!=null;
+  const someRise = rising.length>=1;
+  if(isWave){
+    verdictEl.className="wave-verdict yes";
+    verdictEl.innerHTML=`<span class="big">🌊</span><span>Forecast wave confirmed — crest moves downstream${travelH!=null?`, ~${travelH.toFixed(0)} h across the corridor`:""}.</span>`;
+  }else if(someRise){
+    verdictEl.className="wave-verdict watch";
+    verdictEl.innerHTML=`<span class="big">⚠️</span><span>Rising flow forecast, but downstream timing is mixed — watch the crest path.</span>`;
+  }else{
+    verdictEl.className="wave-verdict no";
+    verdictEl.innerHTML=`<span class="big">✓</span><span>No significant flood wave in the current forecast — flows near baseline.</span>`;
+  }
+
+  let rowsHtml="";
+  enriched.forEach((e,k)=>{
+    const lagH = k>0 ? (e.peak.t-enriched[k-1].peak.t)/3600e3 : null;
+    const col=SERIES_COLORS[e.i%SERIES_COLORS.length];
+    rowsHtml+=`<tr class="${e.r.st.cls==='center'?'ctr':''}">
+      <td><span class="sw" style="background:${col}"></span>${e.r.st.lid}</td>
+      <td>${new Date(e.peak.t).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})}</td>
+      <td>${fmtFlow(e.peak.flow)}</td>
+      <td>${lagH==null?"—":(lagH>=0?"+":"")+lagH.toFixed(1)+" h"}</td></tr>`;
+  });
+  tableEl.innerHTML=`<tr><th>Gauge</th><th>Forecast crest</th><th>Peak flow</th><th>Lag</th></tr>${rowsHtml}`;
+
+  let meta=`Source: NOAA National Water Model reach forecast (analysis + short/medium range), flow in ft³/s.`;
+  if(travelH!=null) meta+=` Crest travel ${first.r.st.lid}→${last.r.st.lid}: ~${travelH.toFixed(1)} h over ≈${distMi.toFixed(0)} mi straight-line (~${speed.toFixed(1)} mph, an under-estimate vs river miles).`;
+  meta+=` “Lag” is time after the next gauge upstream. Model output — verify against official NWS forecasts before acting.`;
+  metaEl.innerHTML=meta;
+}
+function fmtFlow(cfs){ if(cfs==null) return "—"; return cfs>=1000? (cfs/1000).toFixed(1)+"k cfs" : Math.round(cfs)+" cfs"; }
+
+function renderStats(st){
+  const s=state[st.lid]; const c=s.current||{};
+  const cat=catFor(st, c.stage);
+  // river node
+  const rv=document.getElementById("rv-"+st.lid);
+  rv.innerHTML = (c.stage!=null? c.stage.toFixed(2):"–")+`<small> ft</small>`;
+  const rc=document.getElementById("rc-"+st.lid);
+  rc.textContent=CAT_LABEL[cat]; rc.className="cat cat-"+cat;
+  // stats block
+  const box=document.getElementById("stats-"+st.lid);
+  const flow = c.flow!=null? c.flow.toFixed(2)+' <small>kcfs</small>' : '<small>n/a</small>';
+  let crest="";
+  if(st.cls==="center" && s.fcstFull && s.fcstFull.length){
+    const pk=s.fcstFull.reduce((a,b)=> (b.stage??-1)>(a.stage??-1)?b:a, s.fcstFull[0]);
+    if(pk && pk.stage!=null){
+      const pc=catFor(st,pk.stage);
+      crest=`<div class="stat"><div class="k">Forecast crest</div><div class="v">${pk.stage.toFixed(1)}<small> ft</small>
+        <span class="cat cat-${pc}">${CAT_LABEL[pc]}</span></div><div class="k" style="text-transform:none;color:var(--faint)">${fmtT(pk.t)}</div></div>`;
+    }
+  }
+  box.innerHTML=`
+    <div class="stat"><div class="k">Stage</div><div class="v">${c.stage!=null?c.stage.toFixed(2):"–"}<small> ft</small>
+      <span class="cat cat-${cat}">${CAT_LABEL[cat]}</span></div></div>
+    <div class="stat"><div class="k">Streamflow</div><div class="v">${flow}</div></div>
+    ${crest}`;
+
+  // ---- staleness (>10 min since last reading) ----
+  const ageMin = c.t ? (Date.now()-new Date(c.t).getTime())/60000 : null;
+  const pin=document.getElementById("rs-"+st.lid);
+  const up=document.getElementById("up-"+st.lid);
+  let staleBadge="";
+  if(ageMin!=null && ageMin>STALE_MIN){
+    const bad = ageMin>60;
+    const lvl = bad?"bad":"warn";
+    if(pin){ pin.style.display="block"; pin.className="stalepin "+lvl; pin.title="Last reading "+fmtAge(ageMin)+" ago"; }
+    staleBadge=` <span class="stale ${lvl}">⚠ STALE · ${fmtAge(ageMin)}</span>`;
+  }else if(pin){ pin.style.display="none"; }
+  up.innerHTML = (c.t? ("Observation: "+fmtT(c.t)+(s.seeded?" · snapshot (live unavailable)":"")) : "") + staleBadge;
+}
+function fmtAge(min){ if(min<60) return Math.round(min)+"m"; const h=Math.floor(min/60); return h+"h"+(Math.round(min-h*60))+"m"; }
+
+/* ---------- orchestration ---------- */
+function setLive(kind,msg){
+  const dot=$("#live-dot"), txt=$("#live-txt");
+  dot.className="dot "+(kind==="live"?"live":kind==="err"?"err":"");
+  txt.textContent=msg;
+}
+function banner(kind,html){
+  const b=$("#banner"); if(!kind){b.className="banner";b.innerHTML="";return;}
+  b.className="banner "+kind; b.innerHTML=html;
+}
+
+async function refresh(){
+  setLive("wait","fetching…");
+  let okCount=0, errCount=0;
+  await Promise.all(STATIONS.map(async st=>{
+    try{
+      const r=await fetchStation(st);
+      state[st.lid]=Object.assign(r,{seeded:false});
+      okCount++;
+    }catch(e){
+      if(!state[st.lid]) seedState(st);
+      state[st.lid].ok=false; errCount++;
+    }
+    // NWM reach forecast (independent of gauge stageflow; powers the wave tracker)
+    try{ reachState[st.lid]=await fetchReach(st); }
+    catch(e){ if(!reachState[st.lid]) reachState[st.lid]={series:[],ok:false}; }
+  }));
+  // Always render the numeric stats first — these must never be blocked by a chart error.
+  STATIONS.forEach(st=>{ try{ renderStats(st); }catch(e){ console.warn("stats",st.lid,e); } });
+
+  // Status/banner reflects the DATA, set before charts so a chart failure can't hide it.
+  const now=new Date();
+  $("#foot-time").textContent="Dashboard refreshed "+now.toLocaleString();
+  const chartsOk = (typeof Chart !== "undefined");
+  if(okCount===0){
+    setLive("err","offline");
+    banner("warn","<b>Live data couldn't be reached from this view.</b> Showing the last known snapshot for current values; trend charts need the live API. This usually works when opened normally in a browser — try ↻ Refresh, or open "+
+      "<a href='https://water.noaa.gov/gauges/bdat2' target='_blank' rel='noopener'>the NWS gauge page</a>.");
+  }else if(!chartsOk){
+    setLive("live","live · charts unavailable");
+    banner("info","Live data loaded, but the charting library couldn't load (no network for the CDN). Current values are shown; reload with a connection for trend charts.");
+  }else if(errCount>0){
+    setLive("live","live · "+okCount+"/"+STATIONS.length+" stations");
+    banner("info", errCount+" station(s) didn't return live data this cycle; showing what's available.");
+  }else{
+    setLive("live","live · updated "+now.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}));
+    banner(null);
+  }
+
+  // Charts last, each guarded so one failure can't break the rest.
+  if(chartsOk){
+    STATIONS.forEach(st=>{ try{ drawStationChart(st); }catch(e){ console.warn("chart",st.lid,e); } });
+  }
+  // Wave tracker is canvas-based (no Chart.js dependency) — always attempt it.
+  try{ drawWave(); }catch(e){ console.warn("wave",e); }
+}
+
+function scheduleAuto(){
+  if(timer) clearInterval(timer);
+  if(autoOn) timer=setInterval(refresh, REFRESH_MS);
+}
+
+// init
+buildRiver();
+buildCards();
+STATIONS.forEach(seedState);
+STATIONS.forEach(st=>{renderStats(st);});
+$("#refresh-btn").onclick=refresh;
+$("#auto-sw").onclick=function(){autoOn=!autoOn;this.classList.toggle("on",autoOn);scheduleAuto();};
+let rzT=null; window.addEventListener("resize",()=>{ clearTimeout(rzT); rzT=setTimeout(()=>{ try{drawWave();}catch(e){} },150); });
+refresh();
+scheduleAuto();
+</script>
+</body>
+</html>
